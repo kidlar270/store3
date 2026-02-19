@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SwiftStore - Store Management</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <!-- Firebase SDKs (Compat Version) -->
+    <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore-compat.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; }
+        .sidebar-item.active { @apply bg-blue-600 text-white shadow-md shadow-blue-100; }
+        
+        /* Custom scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        
+        .status-pulse { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+
+        /* Modal styling */
+        .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px); z-index: 50; align-items: center; justify-content: center; }
+        .modal-overlay.active { display: flex; }
+    </style>
+</head>
+<body class="bg-[#F8FAFC] text-slate-900 flex min-h-screen">
+
+    <!-- Sidebar Navigation -->
+    <nav class="fixed left-0 top-0 h-full w-20 md:w-64 bg-white border-r border-slate-200 flex flex-col z-40">
+        <div class="p-6 border-b border-slate-100">
+            <div class="flex items-center gap-3">
+                <div class="bg-blue-600 p-2 rounded-xl text-white shadow-lg shadow-blue-200">
+                    <i data-lucide="store"></i>
+                </div>
+                <span class="hidden md:block font-black text-xl tracking-tight text-blue-900">SwiftStore</span>
+            </div>
+        </div>
+
+        <div class="flex-1 px-4 py-8 space-y-1">
+            <button onclick="setView('dashboard')" id="nav-dashboard" class="sidebar-item w-full flex items-center gap-4 px-4 py-3 rounded-xl transition-all text-slate-500 hover:bg-slate-50">
+                <i data-lucide="layout-dashboard"></i> <span class="hidden md:block font-bold text-sm">Dashboard</span>
+            </button>
+            <button onclick="setView('store')" id="nav-store" class="sidebar-item w-full flex items-center gap-4 px-4 py-3 rounded-xl transition-all text-slate-500 hover:bg-slate-50">
+                <i data-lucide="shopping-cart"></i> <span class="hidden md:block font-bold text-sm">Record Sale</span>
+            </button>
+            <button onclick="setView('admin')" id="nav-admin" class="sidebar-item w-full flex items-center gap-4 px-4 py-3 rounded-xl transition-all text-slate-500 hover:bg-slate-50">
+                <i data-lucide="box"></i> <span class="hidden md:block font-bold text-sm">Inventory</span>
+            </button>
+            <button onclick="setView('history')" id="nav-history" class="sidebar-item w-full flex items-center gap-4 px-4 py-3 rounded-xl transition-all text-slate-500 hover:bg-slate-50">
+                <i data-lucide="history"></i> <span class="hidden md:block font-bold text-sm">Ledger</span>
+            </button>
+        </div>
+
+        <div class="p-4 border-t border-slate-100">
+            <div class="bg-slate-50 rounded-2xl p-4 flex items-center gap-3">
+                <div id="status-indicator" class="w-3 h-3 rounded-full bg-amber-400 status-pulse"></div>
+                <div class="hidden md:block overflow-hidden">
+                    <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Cloud Sync</p>
+                    <p id="cloud-status-text" class="text-[10px] font-mono font-bold text-slate-600 truncate">Connecting...</p>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <div class="flex-1 flex flex-col ml-20 md:ml-64">
+        <header class="h-20 bg-white/80 backdrop-blur-md border-b border-slate-200 px-8 flex items-center justify-between sticky top-0 z-30">
+            <div class="flex-1 max-w-md relative">
+                <i data-lucide="search" class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4"></i>
+                <input type="text" id="global-search" oninput="renderViews()" placeholder="Search catalog..." class="w-full pl-12 pr-4 py-2.5 bg-slate-100 border-none rounded-2xl outline-none text-sm">
+            </div>
+            <div class="flex items-center gap-4 text-right">
+                <div class="px-4 py-1.5 bg-blue-50 rounded-full border border-blue-100 hidden sm:block">
+                    <p id="project-id-badge" class="text-[9px] font-black text-blue-500 uppercase tracking-widest">ID: store-bd213</p>
+                </div>
+                <div>
+                    <p class="text-[10px] font-black text-slate-400 uppercase tracking-tighter">Gross Revenue</p>
+                    <p id="total-revenue-header" class="font-black text-emerald-600">KES 0.00</p>
+                </div>
+            </div>
+        </header>
+
+        <main id="view-container" class="p-8">
+            <div class="flex flex-col items-center justify-center h-64 text-slate-400 space-y-4">
+                <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+                <p class="font-bold">Accessing store-bd213...</p>
+            </div>
+        </main>
+    </div>
+
+    <!-- Confirmation Modal -->
+    <div id="confirm-modal" class="modal-overlay px-4">
+        <div class="bg-white rounded-[32px] max-w-sm w-full p-8 shadow-2xl text-center space-y-6">
+            <div class="bg-red-50 w-16 h-16 rounded-full flex items-center justify-center mx-auto text-red-500">
+                <i data-lucide="alert-triangle" class="w-8 h-8"></i>
+            </div>
+            <div>
+                <h3 class="text-xl font-black">Reset Revenue?</h3>
+                <p class="text-slate-500 text-sm mt-2">This will permanently delete all sales history. This action cannot be undone.</p>
+            </div>
+            <div class="flex flex-col gap-2">
+                <button onclick="clearAllSales()" class="w-full bg-red-600 text-white py-4 rounded-2xl font-bold hover:bg-red-700 transition-colors">Yes, Delete All</button>
+                <button onclick="closeModal()" class="w-full bg-slate-100 text-slate-600 py-4 rounded-2xl font-bold hover:bg-slate-200 transition-colors">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="toast" class="fixed top-5 right-5 z-[100] bg-slate-900 text-white px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-3 translate-y-[-150%] transition-transform duration-300">
+        <i data-lucide="info" id="toast-icon"></i>
+        <span id="toast-msg" class="font-medium"></span>
+    </div>
+
+    <script>
+        const appId = 'swiftstore-v2';
+        const firebaseConfig = {
+            apiKey: "AIzaSyAlcMcxt_G0keLnbNbTVe53-mjWSqZUyIw",
+            authDomain: "store-bd213.firebaseapp.com",
+            projectId: "store-bd213",
+            storageBucket: "store-bd213.firebasestorage.app",
+            messagingSenderId: "889946549670",
+            appId: "1:889946549670:web:37e997baf4b6e155aaf367"
+        };
+
+        if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
+        const db = firebase.firestore();
+
+        const COLLECTIONS = {
+            PRODUCTS: `artifacts/${appId}/public/data/products`,
+            SALES: `artifacts/${appId}/public/data/sales`
+        };
+
+        let state = {
+            view: 'dashboard',
+            products: [],
+            sales: [],
+            user: null,
+            isSyncing: true
+        };
+
+        const formatKsh = (val) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES' }).format(val || 0);
+
+        async function init() {
+            auth.onAuthStateChanged(async (user) => {
+                if (user) {
+                    state.user = user;
+                    document.getElementById('cloud-status-text').innerText = 'SECURE';
+                    document.getElementById('status-indicator').className = 'w-3 h-3 rounded-full bg-emerald-500';
+                    startSync();
+                } else {
+                    try {
+                        await auth.signInAnonymously();
+                    } catch (e) {
+                        triggerNotify("Auth Failed. Check Console.", true);
+                    }
+                }
+            });
+            lucide.createIcons();
+            setView('dashboard');
+        }
+
+        function startSync() {
+            db.collection(COLLECTIONS.PRODUCTS).onSnapshot((snap) => {
+                state.products = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                state.isSyncing = false;
+                renderViews();
+            }, (err) => {
+                triggerNotify("Rules Error: " + err.code, true);
+                state.isSyncing = false;
+                renderViews();
+            });
+
+            db.collection(COLLECTIONS.SALES).onSnapshot((snap) => {
+                state.sales = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+                    .sort((a,b) => new Date(b.timestamp) - new Date(a.timestamp));
+                renderViews();
+            });
+        }
+
+        function setView(v) {
+            state.view = v;
+            document.querySelectorAll('.sidebar-item').forEach(i => i.classList.remove('active'));
+            const activeNav = document.getElementById(`nav-${v}`);
+            if (activeNav) activeNav.classList.add('active');
+            renderViews();
+        }
+
+        function openModal() { document.getElementById('confirm-modal').classList.add('active'); }
+        function closeModal() { document.getElementById('confirm-modal').classList.remove('active'); }
+
+        async function clearAllSales() {
+            closeModal();
+            triggerNotify("Clearing ledger...");
+            try {
+                const batch = db.batch();
+                state.sales.forEach(s => {
+                    const ref = db.collection(COLLECTIONS.SALES).doc(s.id);
+                    batch.delete(ref);
+                });
+                await batch.commit();
+                triggerNotify("Revenue reset successfully");
+            } catch (e) {
+                console.error(e);
+                triggerNotify("Delete failed", true);
+            }
+        }
+
+        function renderViews() {
+            const container = document.getElementById('view-container');
+            if (state.isSyncing) return;
+
+            const totalRev = state.sales.reduce((acc, s) => acc + (s.soldPrice || 0), 0);
+            document.getElementById('total-revenue-header').innerText = formatKsh(totalRev);
+
+            switch(state.view) {
+                case 'dashboard': container.innerHTML = renderDashboard(totalRev); break;
+                case 'store': container.innerHTML = renderStore(); break;
+                case 'admin': container.innerHTML = renderAdmin(); break;
+                case 'history': container.innerHTML = renderHistory(totalRev); break;
+            }
+            lucide.createIcons();
+        }
+
+        function renderDashboard(rev) {
+            return `
+                <div class="space-y-6 animate-in fade-in">
+                    <h1 class="text-2xl font-black">Dashboard</h1>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div class="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+                            <p class="text-[10px] font-black text-slate-400 uppercase mb-1">Gross Revenue</p>
+                            <p class="text-2xl font-black text-emerald-600">${formatKsh(rev)}</p>
+                        </div>
+                        <div class="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+                            <p class="text-[10px] font-black text-slate-400 uppercase mb-1">Items in Catalog</p>
+                            <p class="text-2xl font-black">${state.products.length}</p>
+                        </div>
+                        <div class="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+                            <p class="text-[10px] font-black text-slate-400 uppercase mb-1">Low Stock Alerts</p>
+                            <p class="text-2xl font-black text-red-500">${state.products.filter(p => p.stock < 5).length}</p>
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        function renderStore() {
+            return `
+                <div class="max-w-xl mx-auto bg-white p-8 rounded-[32px] border border-slate-200 shadow-xl space-y-6">
+                    <h2 class="text-xl font-black text-center">New Transaction</h2>
+                    <select id="s-pid" onchange="updateStorePrice()" class="w-full p-4 bg-slate-50 rounded-2xl outline-none font-bold">
+                        <option value="">Select Product</option>
+                        ${state.products.map(p => `<option value="${p.id}" data-price="${p.price}" data-stock="${p.stock}">${p.name} (${p.stock} left)</option>`).join('')}
+                    </select>
+                    <div class="grid grid-cols-2 gap-4">
+                        <input id="s-qty" type="number" placeholder="Qty" value="1" oninput="calcTotal()" class="p-4 bg-slate-50 rounded-2xl outline-none font-bold">
+                        <input id="s-price" type="number" placeholder="Price" oninput="calcTotal()" class="p-4 bg-slate-50 rounded-2xl outline-none font-bold">
+                    </div>
+                    <div class="p-6 bg-blue-50 rounded-2xl flex justify-between items-center">
+                        <span id="s-total" class="text-xl font-black text-blue-600">${formatKsh(0)}</span>
+                        <button onclick="handleSale()" class="bg-blue-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-blue-700 transition-colors">Record Sale</button>
+                    </div>
+                </div>`;
+        }
+
+        function renderAdmin() {
+            return `
+                <div class="grid lg:grid-cols-3 gap-8">
+                    <div class="bg-white p-6 rounded-3xl border border-slate-200 h-fit">
+                        <h3 class="font-black mb-4">Add New Item</h3>
+                        <div class="space-y-3">
+                            <input id="p-name" placeholder="Item Name" class="w-full p-3 bg-slate-50 rounded-xl outline-none font-bold">
+                            <input id="p-price" type="number" placeholder="Price" class="w-full p-3 bg-slate-50 rounded-xl outline-none font-bold">
+                            <input id="p-stock" type="number" placeholder="Stock" class="w-full p-3 bg-slate-50 rounded-xl outline-none font-bold">
+                            <button onclick="addProduct()" class="w-full bg-slate-900 text-white py-3 rounded-xl font-bold hover:bg-black transition-colors">Save to Cloud</button>
+                        </div>
+                    </div>
+                    <div class="lg:col-span-2 bg-white rounded-3xl border border-slate-200 overflow-hidden">
+                        <table class="w-full text-left text-sm">
+                            <thead class="bg-slate-50 text-slate-400 font-black uppercase text-[10px]">
+                                <tr><th class="p-4">Product</th><th class="p-4">Price</th><th class="p-4">Stock</th><th class="p-4"></th></tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                ${state.products.length === 0 ? '<tr><td colspan="4" class="p-10 text-center text-slate-400">Empty Catalog</td></tr>' : 
+                                state.products.map(p => `
+                                    <tr class="font-bold">
+                                        <td class="p-4">${p.name}</td>
+                                        <td class="p-4 text-blue-600">${formatKsh(p.price)}</td>
+                                        <td class="p-4">${p.stock}</td>
+                                        <td class="p-4 text-right"><button onclick="deleteProduct('${p.id}')" class="text-red-400 hover:text-red-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td>
+                                    </tr>`).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>`;
+        }
+
+        function renderHistory(rev) {
+            return `
+                <div class="space-y-6">
+                    <div class="flex justify-between items-end">
+                        <h2 class="text-2xl font-black">Ledger History</h2>
+                        <div class="text-right">
+                             <p class="text-[10px] font-black text-slate-400 uppercase">Gross Total</p>
+                             <p class="text-lg font-black text-emerald-600">${formatKsh(rev)}</p>
+                        </div>
+                    </div>
+                    
+                    <div class="bg-white rounded-3xl border border-slate-200 overflow-hidden">
+                        <table class="w-full text-left text-sm">
+                            <thead class="bg-slate-900 text-white font-black uppercase text-[10px]">
+                                <tr><th class="p-4">Date</th><th class="p-4">Product</th><th class="p-4">Qty</th><th class="p-4 text-right">Total</th></tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                ${state.sales.length === 0 ? '<tr><td colspan="4" class="p-10 text-center text-slate-400 font-bold italic">No transactions recorded yet</td></tr>' :
+                                state.sales.map(s => `
+                                    <tr>
+                                        <td class="p-4 text-slate-400">${new Date(s.timestamp).toLocaleDateString()}</td>
+                                        <td class="p-4 font-black">${s.productName}</td>
+                                        <td class="p-4 font-bold">${s.quantity}</td>
+                                        <td class="p-4 text-right font-black text-emerald-600">${formatKsh(s.soldPrice)}</td>
+                                    </tr>`).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    ${state.sales.length > 0 ? `
+                        <div class="bg-red-50 p-6 rounded-3xl border border-red-100 flex flex-col md:flex-row items-center justify-between gap-4">
+                            <div>
+                                <h4 class="font-black text-red-900">Danger Zone</h4>
+                                <p class="text-xs text-red-700 font-medium">Resetting revenue will clear all previous sales records permanently.</p>
+                            </div>
+                            <button onclick="openModal()" class="bg-red-600 text-white px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-widest shadow-lg shadow-red-200 hover:bg-red-700 transition-colors">
+                                Reset Revenue
+                            </button>
+                        </div>
+                    ` : ''}
+                </div>`;
+        }
+
+        function updateStorePrice() {
+            const sel = document.getElementById('s-pid');
+            const opt = sel.options[sel.selectedIndex];
+            if(opt.value) {
+                document.getElementById('s-price').value = opt.dataset.price;
+                calcTotal();
+            }
+        }
+
+        function calcTotal() {
+            const q = parseInt(document.getElementById('s-qty').value) || 0;
+            const p = parseFloat(document.getElementById('s-price').value) || 0;
+            document.getElementById('s-total').innerText = formatKsh(q * p);
+        }
+
+        async function handleSale() {
+            const pid = document.getElementById('s-pid').value;
+            const qty = parseInt(document.getElementById('s-qty').value);
+            const prc = parseFloat(document.getElementById('s-price').value);
+            if(!pid || !qty || !prc) return triggerNotify("Fill all fields", true);
+
+            const opt = document.getElementById('s-pid').options[document.getElementById('s-pid').selectedIndex];
+            if(qty > parseInt(opt.dataset.stock)) return triggerNotify("Insufficient Stock", true);
+
+            try {
+                await db.doc(`${COLLECTIONS.PRODUCTS}/${pid}`).update({ stock: firebase.firestore.FieldValue.increment(-qty) });
+                await db.collection(COLLECTIONS.SALES).add({
+                    productId: pid, productName: opt.text.split(' (')[0],
+                    quantity: qty, soldPrice: qty * prc, timestamp: new Date().toISOString()
+                });
+                triggerNotify("Sale Recorded!");
+                setView('dashboard');
+            } catch (e) { triggerNotify("Database Error", true); }
+        }
+
+        async function addProduct() {
+            const n = document.getElementById('p-name').value;
+            const p = parseFloat(document.getElementById('p-price').value);
+            const s = parseInt(document.getElementById('p-stock').value);
+            if(!n || !p || isNaN(s)) return triggerNotify("Invalid Data", true);
+
+            try {
+                await db.collection(COLLECTIONS.PRODUCTS).add({ name: n, price: p, stock: s, createdAt: new Date().toISOString() });
+                triggerNotify("Item Added");
+                document.getElementById('p-name').value = '';
+                document.getElementById('p-price').value = '';
+                document.getElementById('p-stock').value = '';
+            } catch (e) { triggerNotify("Sync Error", true); }
+        }
+
+        async function deleteProduct(id) {
+            try {
+                await db.doc(`${COLLECTIONS.PRODUCTS}/${id}`).delete();
+                triggerNotify("Item Deleted");
+            } catch (e) { triggerNotify("Delete Failed", true); }
+        }
+
+        function triggerNotify(m, err = false) {
+            const t = document.getElementById('toast');
+            document.getElementById('toast-msg').innerText = m;
+            t.className = `fixed top-5 right-5 z-[100] text-white px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-3 transition-transform duration-300 ${err ? 'bg-red-600' : 'bg-slate-900'}`;
+            t.style.transform = 'translateY(0)';
+            setTimeout(() => t.style.transform = 'translateY(-150%)', 3000);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
